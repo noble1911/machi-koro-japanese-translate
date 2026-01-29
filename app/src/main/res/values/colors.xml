@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="blue_card">#4A90D9</color>
+    <color name="green_card">#5CB85C</color>
+    <color name="red_card">#D9534F</color>
+    <color name="purple_card">#9B59B6</color>
+    <color name="landmark_gold">#F0AD4E</color>
+</resources>
