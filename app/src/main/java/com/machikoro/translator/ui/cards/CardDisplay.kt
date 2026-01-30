@@ -50,7 +50,8 @@ import com.machikoro.translator.ui.theme.RedCard
 fun CardTranslationOverlay(
     card: MachiKoroCard,
     confidence: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showConfidence: Boolean = true
 ) {
     val cardColor = card.cardType.toColor()
 
@@ -147,14 +148,16 @@ fun CardTranslationOverlay(
                 )
 
                 // Confidence indicator
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Match: ${(confidence * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (confidence >= 0.8f) Color(0xFF4CAF50)
-                    else if (confidence >= 0.6f) Color(0xFFFF9800)
-                    else Color(0xFFF44336)
-                )
+                if (showConfidence) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Match: ${(confidence * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (confidence >= 0.8f) Color(0xFF4CAF50)
+                        else if (confidence >= 0.6f) Color(0xFFFF9800)
+                        else Color(0xFFF44336)
+                    )
+                }
             }
         }
     }

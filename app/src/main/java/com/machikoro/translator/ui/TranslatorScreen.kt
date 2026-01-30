@@ -1,5 +1,8 @@
 package com.machikoro.translator.ui
 
+import android.graphics.Bitmap
+import android.view.HapticFeedbackConstants
+import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,28 +20,36 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.machikoro.translator.data.GameVersion
+import com.machikoro.translator.data.MachiKoroCard
 import com.machikoro.translator.ui.camera.CameraPreview
 import com.machikoro.translator.ui.cards.CardBrowserList
 import com.machikoro.translator.ui.cards.CardTranslationOverlay
+import com.machikoro.translator.ui.hand.HandScreen
+import com.machikoro.translator.viewmodel.ActiveScreen
+import com.machikoro.translator.viewmodel.TranslatorUiState
 import com.machikoro.translator.viewmodel.TranslatorViewModel
+import java.io.File
+import java.io.FileOutputStream
 
 @Composable
 fun TranslatorScreen(
@@ -47,43 +58,63 @@ fun TranslatorScreen(
     val uiState by viewModel.uiState.collectAsState()
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (uiState.showCardBrowser) {
-            // Card browser mode
-            CardBrowserScreen(
-                cards = uiState.browseCards,
-                selectedFilter = uiState.selectedGameFilter,
-                onFilterChanged = { viewModel.setGameFilter(it) },
-                onBack = { viewModel.toggleCardBrowser() }
-            )
-        } else {
-            // Camera scanning mode
-            CameraScanScreen(
-                uiState = uiState,
-                onTextRecognized = { viewModel.onTextRecognized(it) },
-                onClearMatch = { viewModel.clearMatch() },
-                onFilterChanged = { viewModel.setGameFilter(it) },
-                onBrowseCards = { viewModel.toggleCardBrowser() }
-            )
+        when (uiState.activeScreen) {
+            ActiveScreen.CAMERA -> {
+                CameraScanScreen(
+                    uiState = uiState,
+                    onTextRecognized = { viewModel.onTextRecognized(it) },
+                    onClearMatch = { viewModel.clearMatch() },
+                    onFilterChanged = { viewModel.setGameFilter(it) },
+                    onBrowseCards = { viewModel.navigateTo(ActiveScreen.BROWSER) },
+                    onShowHand = { viewModel.navigateTo(ActiveScreen.HAND) },
+                    onAddToHand = { card, imagePath -> viewModel.addCardToHand(card, imagePath) }
+                )
+            }
+            ActiveScreen.HAND -> {
+                HandScreen(
+                    entries = uiState.handEntries,
+                    selectedEntry = uiState.handSelectedCard,
+                    onCardTap = { viewModel.selectHandCard(it) },
+                    onCardLongPress = { viewModel.removeCardFromHand(it) },
+                    onDismissDetail = { viewModel.selectHandCard(null) },
+                    onNavigateBack = { viewModel.navigateTo(ActiveScreen.CAMERA) }
+                )
+            }
+            ActiveScreen.BROWSER -> {
+                CardBrowserScreen(
+                    cards = uiState.browseCards,
+                    selectedFilter = uiState.selectedGameFilter,
+                    onFilterChanged = { viewModel.setGameFilter(it) },
+                    onBack = { viewModel.navigateTo(ActiveScreen.CAMERA) }
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun CameraScanScreen(
-    uiState: com.machikoro.translator.viewmodel.TranslatorUiState,
+    uiState: TranslatorUiState,
     onTextRecognized: (List<String>) -> Unit,
     onClearMatch: () -> Unit,
     onFilterChanged: (GameVersion?) -> Unit,
-    onBrowseCards: () -> Unit
+    onBrowseCards: () -> Unit,
+    onShowHand: () -> Unit,
+    onAddToHand: (MachiKoroCard, String?) -> Unit
 ) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    var previewView by remember { mutableStateOf<PreviewView?>(null) }
+
     Box(modifier = Modifier.fillMaxSize()) {
         // Camera preview (full screen background)
         CameraPreview(
             modifier = Modifier.fillMaxSize(),
-            onTextRecognized = onTextRecognized
+            onTextRecognized = onTextRecognized,
+            onPreviewViewReady = { previewView = it }
         )
 
-        // Top bar with game filter and browse button
+        // Top bar with game filter, hand button, and browse button
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -97,14 +128,23 @@ private fun CameraScanScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "🎲 Machi Koro Translator",
+                    text = "🎲 Machi Koro",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
 
-                TextButton(onClick = onBrowseCards) {
-                    Text("📋 Browse", color = Color.White)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val handCount = uiState.handEntries.sumOf { it.count }
+                    TextButton(onClick = onShowHand) {
+                        Text(
+                            text = "🃏 Hand" + if (handCount > 0) "($handCount)" else "",
+                            color = Color.White
+                        )
+                    }
+                    TextButton(onClick = onBrowseCards) {
+                        Text("📋 Browse", color = Color.White)
+                    }
                 }
             }
 
@@ -192,28 +232,75 @@ private fun CameraScanScreen(
                     confidence = uiState.confidence
                 )
 
-                // Tap to dismiss
-                TextButton(
-                    onClick = onClearMatch,
+                // Action buttons row
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color.Black.copy(alpha = 0.5f))
-                        .padding(bottom = 16.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Tap to scan another card",
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                    // Add to Hand button
+                    Button(
+                        onClick = {
+                            val card = uiState.matchedCard ?: return@Button
+                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            val imagePath = capturePreviewBitmap(
+                                previewView,
+                                context.filesDir,
+                                card.japaneseName
+                            )
+                            onAddToHand(card, imagePath)
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF4CAF50)
+                        ),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text("➕ Add to Hand")
+                    }
+
+                    TextButton(onClick = onClearMatch) {
+                        Text(
+                            text = "Tap to scan another card",
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+/**
+ * Captures the current camera preview frame as a JPEG and saves it to internal storage.
+ * Returns the file path, or null if capture fails.
+ */
+private fun capturePreviewBitmap(
+    previewView: PreviewView?,
+    filesDir: File,
+    cardName: String
+): String? {
+    val bitmap = previewView?.bitmap ?: return null
+    val cardImagesDir = File(filesDir, "card_images")
+    if (!cardImagesDir.exists()) cardImagesDir.mkdirs()
+    val fileName = "card_${cardName.hashCode()}_${System.currentTimeMillis()}.jpg"
+    val file = File(cardImagesDir, fileName)
+    return try {
+        FileOutputStream(file).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        }
+        file.absolutePath
+    } catch (_: Exception) {
+        null
+    }
+}
+
 @Composable
 private fun CardBrowserScreen(
-    cards: List<com.machikoro.translator.data.MachiKoroCard>,
+    cards: List<MachiKoroCard>,
     selectedFilter: GameVersion?,
     onFilterChanged: (GameVersion?) -> Unit,
     onBack: () -> Unit

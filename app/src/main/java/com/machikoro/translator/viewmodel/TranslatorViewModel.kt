@@ -9,6 +9,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class ActiveScreen { CAMERA, HAND, BROWSER }
+
+data class HandEntry(
+    val card: MachiKoroCard,
+    val count: Int = 1,
+    val imagePath: String? = null
+)
+
 data class TranslatorUiState(
     val recognizedText: String = "",
     val matchedCard: MachiKoroCard? = null,
@@ -17,8 +25,10 @@ data class TranslatorUiState(
     val alternativeMatches: List<CardMatcher.MatchResult> = emptyList(),
     val isScanning: Boolean = true,
     val selectedGameFilter: GameVersion? = null, // null = all games
-    val showCardBrowser: Boolean = false,
-    val browseCards: List<MachiKoroCard> = emptyList()
+    val activeScreen: ActiveScreen = ActiveScreen.CAMERA,
+    val browseCards: List<MachiKoroCard> = emptyList(),
+    val handEntries: List<HandEntry> = emptyList(),
+    val handSelectedCard: HandEntry? = null
 )
 
 class TranslatorViewModel : ViewModel() {
@@ -104,9 +114,8 @@ class TranslatorViewModel : ViewModel() {
         _uiState.value = _uiState.value.copy(selectedGameFilter = game)
     }
 
-    fun toggleCardBrowser() {
-        val showing = !_uiState.value.showCardBrowser
-        val cards = if (showing) {
+    fun navigateTo(screen: ActiveScreen) {
+        val cards = if (screen == ActiveScreen.BROWSER) {
             val filter = _uiState.value.selectedGameFilter
             if (filter != null) {
                 CardDatabase.allCards.filter { it.game == filter }
@@ -114,11 +123,54 @@ class TranslatorViewModel : ViewModel() {
                 CardDatabase.allCards
             }
         } else {
-            emptyList()
+            _uiState.value.browseCards
         }
         _uiState.value = _uiState.value.copy(
-            showCardBrowser = showing,
-            browseCards = cards
+            activeScreen = screen,
+            browseCards = cards,
+            handSelectedCard = null
         )
+    }
+
+    fun addCardToHand(card: MachiKoroCard, imagePath: String? = null) {
+        val entries = _uiState.value.handEntries.toMutableList()
+        val existingIndex = entries.indexOfFirst {
+            it.card.japaneseName == card.japaneseName && it.card.game == card.game
+        }
+        if (existingIndex >= 0) {
+            val existing = entries[existingIndex]
+            entries[existingIndex] = existing.copy(
+                count = existing.count + 1,
+                imagePath = imagePath ?: existing.imagePath
+            )
+        } else {
+            entries.add(HandEntry(card = card, count = 1, imagePath = imagePath))
+        }
+        _uiState.value = _uiState.value.copy(handEntries = entries)
+    }
+
+    fun removeCardFromHand(card: MachiKoroCard) {
+        val entries = _uiState.value.handEntries.toMutableList()
+        val existingIndex = entries.indexOfFirst {
+            it.card.japaneseName == card.japaneseName && it.card.game == card.game
+        }
+        if (existingIndex >= 0) {
+            val existing = entries[existingIndex]
+            if (existing.count > 1) {
+                entries[existingIndex] = existing.copy(count = existing.count - 1)
+            } else {
+                entries.removeAt(existingIndex)
+            }
+        }
+        _uiState.value = _uiState.value.copy(
+            handEntries = entries,
+            handSelectedCard = if (_uiState.value.handSelectedCard?.card?.japaneseName == card.japaneseName &&
+                _uiState.value.handSelectedCard?.card?.game == card.game
+            ) null else _uiState.value.handSelectedCard
+        )
+    }
+
+    fun selectHandCard(entry: HandEntry?) {
+        _uiState.value = _uiState.value.copy(handSelectedCard = entry)
     }
 }
